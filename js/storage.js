@@ -22,6 +22,7 @@ window.WaiterStorage = (function () {
     savedPhrases: [],
     mistakes: [],
     settings: {
+      audioMode: 'neural',
       rate: 0.95,
       accent: 'en-US',
       voiceName: '',

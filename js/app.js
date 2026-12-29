@@ -235,21 +235,15 @@
       const ord = Data.POS_ORDERS[Math.floor(Math.random() * Data.POS_ORDERS.length)];
       state.pos.venueId = ord.venue;
       navigate('pos', { venueId: ord.venue, orderId: ord.id });
-      scheduleAutoSpeak(() => {
-        if (state.view === 'pos') playCurrentPosAudio(false);
-      }, 260);
+      playCurrentPosAudio(false);
     } else if (pick === 1) {
       const sh = Data.SPEAKING_SHIFTS[Math.floor(Math.random() * Data.SPEAKING_SHIFTS.length)];
       navigate('speaking', { shiftId: sh.id });
-      scheduleAutoSpeak(() => {
-        if (state.view === 'speaking') playSpeakingCustomerAudio(false);
-      }, 260);
+      playSpeakingCustomerAudio(false);
     } else {
       const ep = Data.STORY_EPISODES[Math.floor(Math.random() * Data.STORY_EPISODES.length)];
       navigate('story', { episodeId: ep.id });
-      scheduleAutoSpeak(() => {
-        if (state.view === 'story') playStoryCustomerAudio(false);
-      }, 260);
+      playStoryCustomerAudio(false);
     }
   }
 
@@ -415,10 +409,8 @@
     state.pos.showTranscript = false;
     state.pos.orderTypeWarn = false;
     state.pos.result = null;
-    if (autoSpeak) {
-      scheduleAutoSpeak(() => {
-        if (state.view === 'pos') playCurrentPosAudio(false);
-      }, 180);
+    if (autoSpeak && state.view === 'pos') {
+      playCurrentPosAudio(false);
     }
   }
 
@@ -992,10 +984,8 @@
     state.speaking.timerTotal = settings.countdownSec != null ? settings.countdownSec : 8;
     state.speaking.timerLeft = state.speaking.timerTotal;
     state.speaking.shuffledChoices = shuffleArray(turn.choices || []);
-    if (autoSpeak) {
-      scheduleAutoSpeak(() => {
-        if (state.view === 'speaking') playSpeakingCustomerAudio(false);
-      }, 180);
+    if (autoSpeak && state.view === 'speaking') {
+      playSpeakingCustomerAudio(false);
     }
   }
 
@@ -1524,10 +1514,8 @@
     const step = getCurrentStoryStep();
     state.story.chosenOption = null;
     state.story.shuffledOptions = shuffleArray(step.options);
-    if (autoSpeak) {
-      scheduleAutoSpeak(() => {
-        if (state.view === 'story') playStoryCustomerAudio(false);
-      }, 180);
+    if (autoSpeak && state.view === 'story') {
+      playStoryCustomerAudio(false);
     }
   }
 
@@ -2110,11 +2098,23 @@
   function renderSettingsModal() {
     const settings = Storage.getSettings();
     const voices = Audio.getEnglishVoices();
+    const isNeural = settings.audioMode !== 'browser';
     return `
       <div class="setting-row">
         <label>
-          <strong>默认英语口音（同时用于语音识别）</strong>
-          <small>美式英语最贴近北美咖啡馆/汉堡屋场景，也可切换英式练听力</small>
+          <strong>朗读语音引擎（已内置 255 条真人神经 MP3）</strong>
+          <small>微信、iPhone、华为/小米等所有手机 100% 原生出声，且音质像真老外！</small>
+        </label>
+        <div class="control-pills">
+          <button class="mini-pill ${isNeural ? 'active' : ''}" data-audio-mode="neural">🎙️ 内置高清真人语音（推荐）</button>
+          <button class="mini-pill ${!isNeural ? 'active' : ''}" data-audio-mode="browser">💻 系统语音</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <label>
+          <strong>默认英语口音（用于语音识别${isNeural ? '' : '与系统朗读'}）</strong>
+          <small>美式英语最贴近北美咖啡馆/汉堡屋场景，也可切换英式</small>
         </label>
         <select class="select-input" id="set-accent">
           <option value="en-US" ${settings.accent === 'en-US' ? 'selected' : ''}>🇺🇸 美式英语 (en-US)</option>
@@ -2125,23 +2125,29 @@
 
       <div class="setting-row">
         <label>
-          <strong>指定朗读音色（共检测到 ${voices.length} 个英文语音）</strong>
-          <small>留空“自动匹配”时会根据每位男女顾客自动分配不同音色</small>
+          <strong>${isNeural ? '试听内置高清真人语音' : `指定系统朗读音色（共 ${voices.length} 个英文语音）`}</strong>
+          <small>${isNeural ? '每位男女顾客与英伦游客均已配好专属真人音色，点右侧试听' : '留空“自动匹配”时会根据男女顾客自动分配系统音色'}</small>
         </label>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <select class="select-input" id="set-voice">
-            <option value="">✨ 自动按男女顾客分配（推荐）</option>
-            ${voices
-              .map(
-                (v) => `
-                <option value="${escHtml(v.name)}" ${settings.voiceName === v.name ? 'selected' : ''}>
-                  ${escHtml(v.name)} (${escHtml(v.lang)})
-                </option>
-              `
-              )
-              .join('')}
-          </select>
-          <button class="btn btn-outline btn-sm" id="btn-test-voice">🔊 试听</button>
+          ${
+            isNeural
+              ? ''
+              : `
+              <select class="select-input" id="set-voice">
+                <option value="">✨ 自动按男女顾客分配</option>
+                ${voices
+                  .map(
+                    (v) => `
+                    <option value="${escHtml(v.name)}" ${settings.voiceName === v.name ? 'selected' : ''}>
+                      ${escHtml(v.name)} (${escHtml(v.lang)})
+                    </option>
+                  `
+                  )
+                  .join('')}
+              </select>
+            `
+          }
+          <button class="btn btn-outline btn-sm" id="btn-test-voice">🔊 试听语音</button>
         </div>
       </div>
 
@@ -2203,16 +2209,14 @@
     if (mobPbBtn) mobPbBtn.addEventListener('click', () => openModal('phrasebook'));
     document.getElementById('btn-open-settings').addEventListener('click', () => openModal('settings'));
 
-    // Unlock WebAudio on first touch for iOS Safari
+    // Unlock WebAudio & mobile media on first gesture for iOS Safari / WeChat
     const unlockOnce = () => {
-      try {
-        if ('speechSynthesis' in window) window.speechSynthesis.getVoices();
-      } catch (e) {
-        // ignore
-      }
+      Audio.unlockMobileAudio();
       document.removeEventListener('touchstart', unlockOnce);
+      document.removeEventListener('pointerdown', unlockOnce);
     };
     document.addEventListener('touchstart', unlockOnce, { passive: true });
+    document.addEventListener('pointerdown', unlockOnce, { passive: true });
 
     // Modal close
     document.getElementById('modal-close').addEventListener('click', closeModal);
@@ -2640,6 +2644,13 @@
           navigate('story', { episodeId: m.refId });
           setTimeout(() => playStoryCustomerAudio(false), 260);
         }
+        return;
+      }
+      if (target.dataset.audioMode) {
+        Storage.updateSettings({ audioMode: target.dataset.audioMode });
+        Audio.sfx.tap();
+        renderModal();
+        showToast(target.dataset.audioMode === 'neural' ? '🎙️ 已切换为内置高清真人语音' : '💻 已切换为系统浏览器语音');
         return;
       }
       if (target.id === 'btn-test-voice') {

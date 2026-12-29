@@ -1,4 +1,4 @@
-const CACHE_NAME = 'waiter-english-studio-v2';
+const CACHE_NAME = 'waiter-english-studio-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './js/data-speaking.js',
   './js/data-story.js',
   './js/storage.js',
+  './js/audio-manifest.js',
   './js/audio.js',
   './js/scoring.js',
   './js/qrcode.js',
@@ -33,11 +34,30 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/api/') || event.request.method !== 'GET') return;
+
+  // Cache-first for static MP3 voice clips so repeat listening is instant
+  if (url.pathname.endsWith('.mp3')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // Network-first for HTML/CSS/JS so updates arrive immediately
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        if (res && res.status === 200 && event.request.method === 'GET') {
+        if (res && res.status === 200) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
         }

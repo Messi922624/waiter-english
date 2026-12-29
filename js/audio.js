@@ -1,5 +1,6 @@
 /* ============================================================================
-   Audio Engine: TTS Voice Manager, Tactile WebAudio SFX & Speech Recognition
+   Audio Engine: Universal Neural MP3 Player (WeChat/iOS/Android),
+   Fallback Browser TTS, Tactile WebAudio SFX & Speech Recognition
    ============================================================================ */
 window.WaiterAudio = (function () {
   let audioCtx = null;
@@ -9,6 +10,15 @@ window.WaiterAudio = (function () {
   let speakSeq = 0;
   let recognition = null;
   let isRecognizing = false;
+  let mobileUnlocked = false;
+
+  // Single persistent HTMLAudioElement (essential for iOS Safari & WeChat WebView!)
+  const mp3Player = typeof Audio !== 'undefined' ? new Audio() : null;
+  if (mp3Player) {
+    mp3Player.preload = 'auto';
+    mp3Player.setAttribute('playsinline', '');
+    mp3Player.setAttribute('webkit-playsinline', '');
+  }
 
   const FEMALE_HINTS = /aria|jenny|zira|samantha|victoria|sonia|libby|hazel|susan|emma|ava|allison|kate|serena|female|woman/i;
   const MALE_HINTS = /guy|david|mark|daniel|ryan|george|alex|andrew|brian|christopher|eric|roger|male|man/i;
@@ -23,6 +33,17 @@ window.WaiterAudio = (function () {
       audioCtx.resume().catch(() => {});
     }
     return audioCtx;
+  }
+
+  function unlockMobileAudio() {
+    if (mobileUnlocked) return;
+    mobileUnlocked = true;
+    ensureAudioCtx();
+    try {
+      if ('speechSynthesis' in window) window.speechSynthesis.getVoices();
+    } catch (e) {
+      // ignore
+    }
   }
 
   function loadVoices() {
@@ -86,6 +107,17 @@ window.WaiterAudio = (function () {
       clearTimeout(safetyTimer);
       safetyTimer = null;
     }
+    if (mp3Player) {
+      try {
+        mp3Player.onended = null;
+        mp3Player.onerror = null;
+        mp3Player.onplaying = null;
+        mp3Player.pause();
+        mp3Player.currentTime = 0;
+      } catch (e) {
+        // ignore
+      }
+    }
     activeUtterance = null;
     if ('speechSynthesis' in window) {
       try {
@@ -96,17 +128,11 @@ window.WaiterAudio = (function () {
     }
   }
 
-  function speak(text, opts = {}) {
-    stopSpeaking();
-    const mySeq = speakSeq;
-    if (!text) {
-      if (opts.onEnd) opts.onEnd();
-      return { cancel: () => {} };
-    }
+  function speakWithBrowserTTS(text, opts, mySeq) {
     if (!('speechSynthesis' in window)) {
       if (opts.onError) opts.onError('当前浏览器不支持语音合成');
       if (opts.onEnd) opts.onEnd();
-      return { cancel: () => {} };
+      return;
     }
 
     const settings = window.WaiterStorage ? window.WaiterStorage.getSettings() : {};
@@ -134,7 +160,7 @@ window.WaiterAudio = (function () {
     };
 
     utter.onstart = () => {
-      if (opts.onStart) opts.onStart();
+      if (mySeq === speakSeq && opts.onStart) opts.onStart();
     };
     utter.onend = () => finishOnce(opts.onEnd);
     utter.onerror = (ev) => {
@@ -158,10 +184,107 @@ window.WaiterAudio = (function () {
     } catch (e) {
       finishOnce(opts.onEnd);
     }
+  }
 
+  function lookupManifest(text) {
+    const manifest = window.WaiterAudioManifest;
+    if (!manifest) return null;
+    const clean = String(text || '').trim();
+    return manifest[clean] || null;
+  }
+
+  function speak(text, opts = {}) {
+    stopSpeaking();
+    const mySeq = speakSeq;
+    const cleanText = String(text || '').trim();
+    if (!cleanText) {
+      if (opts.onEnd) opts.onEnd();
+      return { cancel: () => {} };
+    }
+
+    const settings = window.WaiterStorage ? window.WaiterStorage.getSettings() : {};
+    const rate = typeof opts.rate === 'number' ? opts.rate : (settings.rate || 0.95);
+    const useNeural = settings.audioMode !== 'browser';
+    const mp3Url = useNeural ? lookupManifest(cleanText) : null;
+
+    if (mp3Player && mp3Url) {
+      let finished = false;
+      const finishOnce = (cb) => {
+        if (finished || mySeq !== speakSeq) return;
+        finished = true;
+        if (safetyTimer) {
+          clearTimeout(safetyTimer);
+          safetyTimer = null;
+        }
+        mp3Player.onended = null;
+        mp3Player.onerror = null;
+        mp3Player.onplaying = null;
+        if (cb) cb();
+      };
+
+      mp3Player.src = mp3Url;
+      mp3Player.playbackRate = Math.max(0.55, Math.min(1.4, rate));
+      if ('preservesPitch' in mp3Player) mp3Player.preservesPitch = true;
+      if ('webkitPreservesPitch' in mp3Player) mp3Player.webkitPreservesPitch = true;
+      mp3Player.volume = 1;
+
+      mp3Player.onplaying = () => {
+        if (mySeq === speakSeq && opts.onStart) opts.onStart();
+      };
+      mp3Player.onended = () => finishOnce(opts.onEnd);
+      mp3Player.onerror = () => {
+        if (finished || mySeq !== speakSeq) return;
+        finished = true;
+        if (safetyTimer) {
+          clearTimeout(safetyTimer);
+          safetyTimer = null;
+        }
+        // Fallback smoothly to browser TTS if MP3 unavailable
+        speakWithBrowserTTS(cleanText, opts, mySeq);
+      };
+
+      const words = cleanText.split(/\s+/).length;
+      const estimatedMs = Math.max(5000, Math.round((words / (1.8 * rate)) * 1000) + 6000);
+      safetyTimer = setTimeout(() => finishOnce(opts.onEnd), estimatedMs);
+
+      try {
+        const playPromise = mp3Player.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise.catch((err) => {
+            if (finished || mySeq !== speakSeq) return;
+            // Autoplay blocked by browser policy (NotAllowedError)
+            if (err && err.name === 'NotAllowedError') {
+              finishOnce(() => {
+                if (opts.onBlocked) opts.onBlocked();
+                if (opts.onEnd) opts.onEnd();
+              });
+            } else {
+              finished = true;
+              if (safetyTimer) {
+                clearTimeout(safetyTimer);
+                safetyTimer = null;
+              }
+              speakWithBrowserTTS(cleanText, opts, mySeq);
+            }
+          });
+        }
+      } catch (e) {
+        finished = true;
+        speakWithBrowserTTS(cleanText, opts, mySeq);
+      }
+
+      return {
+        cancel: () => {
+          finished = true;
+          stopSpeaking();
+        }
+      };
+    }
+
+    // Fallback to browser SpeechSynthesis
+    speakWithBrowserTTS(cleanText, opts, mySeq);
     return {
       cancel: () => {
-        finished = true;
         stopSpeaking();
       }
     };
@@ -203,7 +326,6 @@ window.WaiterAudio = (function () {
       playTone(330, 0.08, 'triangle', 0.04, 0.045);
     },
     bell() {
-      // Classic café counter service bell
       playTone(1568, 0.45, 'sine', 0.09);
       playTone(3136, 0.25, 'sine', 0.035);
     },
@@ -258,7 +380,7 @@ window.WaiterAudio = (function () {
   function startRecognition({ onStart, onInterim, onFinal, onError, onEnd }) {
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
-      if (onError) onError('当前浏览器不支持麦克风语音识别，建议使用 Chrome 或 Edge 浏览器，或切换下方“点击选答”模式。');
+      if (onError) onError('当前浏览器不支持网页直录麦克风，请切换到「⌨️ 手机键盘语音」或「👆 点击选答」。');
       return false;
     }
 
@@ -304,17 +426,17 @@ window.WaiterAudio = (function () {
     rec.onerror = (event) => {
       const code = event ? event.error : 'unknown';
       if (code === 'aborted') return;
-      let msg = '语音识别出错，请重试或切换到“点击选答”。';
+      let msg = '语音识别出错，请重试或切换到「⌨️ 手机键盘语音 / 👆 点击选答」。';
       if (code === 'not-allowed' || code === 'service-not-allowed') {
         msg = isFileProtocol()
-          ? '直接双击 HTML 打开时浏览器会限制麦克风，请双击文件夹里的「启动服务员英语练习.bat」通过本地服务打开！'
-          : '麦克风权限被拒绝，请在浏览器地址栏左侧允许使用麦克风。';
+          ? '直接双击 HTML 打开时浏览器会限制麦克风，请双击「启动服务员英语练习.bat」打开！'
+          : '麦克风权限被拒绝，请在浏览器地址栏允许麦克风，或改用「⌨️ 手机键盘语音」。';
       } else if (code === 'no-speech') {
         msg = '没有检测到声音，请靠近麦克风大声清晰地再说一次。';
       } else if (code === 'audio-capture') {
-        msg = '未检测到可用的麦克风设备，请检查电脑录音设置或使用“点击选答”。';
+        msg = '未检测到可用的麦克风设备，请检查录音设置或改用「👆 点击选答」。';
       } else if (code === 'network') {
-        msg = '浏览器语音识别服务需要网络连接（Edge/Chrome 在线语音），目前无法连接，可先使用“点击选答”模式练习！';
+        msg = '浏览器在线语音识别服务连接失败，推荐改用「⌨️ 手机键盘语音」直接用手机输入法听写打分！';
       }
       settled = true;
       isRecognizing = false;
@@ -344,6 +466,7 @@ window.WaiterAudio = (function () {
   }
 
   return {
+    unlockMobileAudio,
     getEnglishVoices,
     speak,
     stopSpeaking,

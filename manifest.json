@@ -1,0 +1,18 @@
+{
+  "name": "今天你当服务员 · 餐厅英语练习",
+  "short_name": "当服务员练英语",
+  "description": "沉浸式餐厅英语练习软件：POS听力点单、口语对戏跟读闯关与剧情互动选择",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f1e8",
+  "theme_color": "#2b211c",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
